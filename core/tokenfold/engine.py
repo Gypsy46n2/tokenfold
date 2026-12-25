@@ -102,8 +102,11 @@ class Engine:
                     report = EncodeReport(session_id="cache", model=model,
                                           profile="cache", exact_tokenizer=True)
                     return out, report
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "cache entry %s failed to decode (%s); re-encoding",
+                        cache_key[:12], type(exc).__name__,
+                    )
         out, report = enc.encode(messages, model, session_id=session_id, provider=provider)
         self.metrics.record(report, direction="in", provider=provider,
                             project=scope or self.cfg.scope)
