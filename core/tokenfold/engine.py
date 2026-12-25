@@ -143,7 +143,11 @@ class Engine:
             return text                      # Agent Mode: stay compact
         try:
             return self.decoder_for(session_id, scope).decode(text)
-        except Exception:
+        except Exception as e:
+            logger.warning(
+                "decode failed for session=%s scope=%s: %s: %s; returning text unchanged",
+                session_id, scope, type(e).__name__, e,
+            )
             return text                      # fail-soft
 
     def stream_decoder(self, session_id: str = "", scope: str | None = None) -> StreamDecoder:
@@ -194,5 +198,9 @@ class Engine:
             if out:
                 session.save()
             return out
-        except Exception:
+        except Exception as e:
+            logger.warning(
+                "expansion_requests failed for session=%s: %s: %s; returning no expansions",
+                session_id, type(e).__name__, e,
+            )
             return []
