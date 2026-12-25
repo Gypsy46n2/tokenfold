@@ -129,9 +129,25 @@ def profile_for(model_id: str) -> TokenizerProfile:
     'hf.co/…Qwen3.5…:Q4_K_M', 'claude-sonnet-5') to a tokenizer profile."""
     for pat, name, kind, factory, exact in _profiles():
         if pat.search(model_id or ""):
-            return TokenizerProfile(name=name, kind=kind, counter=factory(), exact=exact)
+            try:
+                counter = factory()
+            except Exception as exc:
+                logger.warning(
+                    "tokenizer for model '%s' (profile '%s', kind=%s) failed to load: %s",
+                    model_id, name, kind, exc, exc_info=True,
+                )
+                raise
+            return TokenizerProfile(name=name, kind=kind, counter=counter, exact=exact)
     name, kind, factory, exact = _FALLBACK
-    return TokenizerProfile(name=name, kind=kind, counter=factory(), exact=exact)
+    try:
+        counter = factory()
+    except Exception as exc:
+        logger.warning(
+            "tokenizer for model '%s' (profile '%s', kind=%s) failed to load: %s",
+            model_id, name, kind, exc, exc_info=True,
+        )
+        raise
+    return TokenizerProfile(name=name, kind=kind, counter=counter, exact=exact)
 
 
 def count(text: str, model_id: str) -> int:
@@ -150,5 +166,5 @@ def all_profiles() -> dict[str, TokenizerProfile]:
                     "Failed to instantiate tokenizer profile '%s' (kind=%s): %s",
                     name, kind, exc,
                 )
-                pass  # missing asset -> skip profile rather than fail
+                # missing asset -> skip profile rather than fail (already logged above)
     return out
