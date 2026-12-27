@@ -42,6 +42,23 @@ class _FakeSession:
         raise ValueError("disk full (fake)")
 
 
+def _encode_engine(mode="OFF", scope="default"):
+    """Engine with stub encoder and metrics, so encode() touches no disk, model or cache."""
+    eng = Engine.__new__(Engine)
+    eng.cfg = types.SimpleNamespace(mode=mode, scope=scope, seed_dictionary=False,
+                                    route_mode="compact")
+    eng.folder = None
+    eng.metrics = mock.MagicMock()
+    eng._scoped_encoders = {}
+    eng._since_mint = {}
+    enc = mock.MagicMock()
+    enc.dict.generations = []
+    enc.encode.return_value = ({"out": 1},
+                               types.SimpleNamespace(fallback=False, session_id="fresh"))
+    eng.encoder = enc
+    return eng, enc
+
+
 class EngineFailSoftTests(unittest.TestCase):
     def test_decode_failure_returns_input_and_logs_warning(self):
         eng = _bare_engine()
@@ -70,6 +87,50 @@ class EngineFailSoftTests(unittest.TestCase):
         self.assertEqual(len(cm.records), 1)
         self.assertEqual(cm.records[0].levelname, "WARNING")
         self.assertIn("ValueError", cm.output[0])
+
+    def test_cache_hit_with_corrupt_entry_warns_and_reencodes(self):
+        eng, enc = _encode_engine(mode="ON")
+        eng.metrics.cache_get.return_value = ("{not valid json", None)
+        messages = [{"role": "user", "content": "hello"}]
+
+        with self.assertLogs(LOGGER_NAME, level="WARNING") as cm:
+            out, report = eng.encode(messages, "m")
+
+        self.assertEqual(out, {"out": 1})
+        self.assertEqual(report.session_id, "fresh")
+        enc.encode.assert_called_once()
+        self.assertEqual(len(cm.records), 1)
+        self.assertIn("JSONDecodeError", cm.output[0])
+        self.assertIn("re-encoding", cm.output[0])
+        eng.metrics.cache_put.assert_called_once()
+
+    def test_record_output_metrics_failure_is_logged_not_raised(self):
+        eng, _enc = _encode_engine()
+        eng.metrics.record.side_effect = RuntimeError("metrics store down")
+        fake_prof = types.SimpleNamespace(name="fake", exact=True, count=lambda s: len(s))
+
+        with mock.patch("tokenfold.tokenizers.registry.profile_for", return_value=fake_prof), \
+                self.assertLogs(LOGGER_NAME, level="ERROR") as cm:
+            result = eng.record_output("some-model", "generated", "decoded text")
+
+        self.assertIsNone(result)
+        self.assertEqual(len(cm.records), 1)
+        self.assertIn("RuntimeError", cm.output[0])
+
+    def test_mint_failure_is_logged_and_encode_still_returns(self):
+        eng, enc = _encode_engine()
+        enc.dict.mint.side_effect = RuntimeError("mint boom")
+        eng._since_mint["default"] = 24  # next encode is the 25th: mint is attempted
+
+        with self.assertLogs(LOGGER_NAME, level="ERROR") as cm:
+            out, report = eng.encode([{"role": "user", "content": "hi"}], "m")
+
+        self.assertEqual(out, {"out": 1})
+        self.assertEqual(report.session_id, "fresh")
+        enc.dict.mint.assert_called_once()
+        self.assertEqual(eng._since_mint["default"], 0)
+        self.assertIn("RuntimeError", cm.output[0])
+        self.assertIn("mint() failed", cm.output[0])
 
 
 if __name__ == "__main__":
