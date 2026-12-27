@@ -77,6 +77,19 @@ class CacheFallbackTest(unittest.TestCase):
         self.assertEqual(report.session_id, "cache")
         self.assertEqual(eng.encoder.calls, 0)
 
+    def test_corrupt_cache_entry_returns_encoder_report_unchanged(self):
+        out = [{"role": "user", "content": "fresh"}]
+        report = SimpleNamespace(fallback=False)
+        eng = make_engine(("{not json", None), out, report)
+        messages = [{"role": "user", "content": "hi"}]
+
+        with self.assertLogs(engine_mod.logger, level="WARNING") as logs:
+            result, returned_report = eng.encode(messages, "m", session_id="s1")
+
+        self.assertGreaterEqual(len(logs.output), 1)
+        self.assertIs(returned_report, report)
+        self.assertIs(result, out)
+
 
 if __name__ == "__main__":
     unittest.main()
