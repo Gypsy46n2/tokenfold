@@ -71,6 +71,17 @@ class EngineFailSoftTests(unittest.TestCase):
         self.assertEqual(cm.records[0].levelname, "WARNING")
         self.assertIn("ValueError", cm.output[0])
 
+    def test_agent_route_returns_text_without_logging(self):
+        eng = _bare_engine()
+        eng.cfg = types.SimpleNamespace(route_mode="agent")
+        eng.decoder_for = lambda session_id, scope=None: self.fail("decoder must not run in agent mode")
+        text = "K1 K2 agent body"
+
+        with self.assertNoLogs(LOGGER_NAME, level="WARNING"):
+            result = eng.decode(text, session_id="sess-3")
+
+        self.assertEqual(result, text)
+
 
 if __name__ == "__main__":
     unittest.main()
