@@ -212,7 +212,10 @@ def add_ollama_routes(app: FastAPI, eng: Engine, client: httpx.AsyncClient) -> N
                     try:
                         obj = r2.json()
                     except Exception:
-                        pass
+                        logger.warning(
+                            "Ollama generate retry JSON parse failure (status %s); "
+                            "reusing first-response data",
+                            r2.status_code, exc_info=True)
             if isinstance(obj.get("response"), str):
                 raw_txt = obj["response"]
                 obj["response"] = eng.decode(raw_txt, sid, scope=scope_hdr)

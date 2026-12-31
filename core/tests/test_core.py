@@ -960,3 +960,118 @@ def test_ollama_first_response_non_json_returns_502():
     finally:
         logger.removeHandler(handler)
         logger.setLevel(old_level)
+
+
+def _ollama_generate_app(responses):
+    """Build the real /api/generate handler with a fake upstream client that
+    returns ``responses`` in order, and an engine whose expansion gate always asks."""
+    from unittest import mock
+
+    from fastapi import FastAPI
+
+    from tokenfold.adapters.ollama_native import add_ollama_routes
+    from tokenfold.core.config import Config
+    from tokenfold.engine import Engine
+
+    seq = list(responses)
+
+    async def _fake_post(*args, **kwargs):
+        return seq.pop(0)
+
+    fake_client = mock.AsyncMock()
+    fake_client.post = _fake_post
+
+    eng = Engine(Config())
+    eng.expansion_requests = mock.Mock(
+        return_value=[("docs", "the original docs text")])
+    # Tokenization is not under test here; keep the adapter's retry logic real.
+    eng.encode = mock.Mock(
+        side_effect=lambda msgs, model, **kw: (msgs, mock.Mock(session_id="sid-test")))
+    eng.decode = mock.Mock(side_effect=lambda txt, sid, scope=None: txt)
+    eng.record_output = mock.Mock()
+    app = FastAPI()
+    add_ollama_routes(app, eng, fake_client)
+    gen_route = next(r for r in app.routes if r.path == "/api/generate")
+
+    fake_request = mock.AsyncMock()
+    fake_request.json = mock.AsyncMock(return_value={
+        "model": "llama3", "prompt": "hi", "stream": False})
+    fake_request.headers = {"x-tokenfold-upstream": "http://localhost:11434/v1"}
+    fake_request.body = mock.AsyncMock(return_value=b"{}")
+    return gen_route.endpoint, fake_request
+
+
+def test_ollama_generate_retry_non_json_warns_and_keeps_first_data():
+    """A non-JSON retry body on /api/generate must emit exactly one WARNING
+    with the retry status and exception info, and the response must still be
+    built from the first response's data (existing fallback, unchanged)."""
+    import json
+    import logging
+
+    import httpx
+
+    logger = logging.getLogger("tokenfold.adapters.ollama_native")
+    captured = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            captured.append(record)
+
+    handler = _Capture()
+    handler.setLevel(logging.WARNING)
+    logger.addHandler(handler)
+    old_level = logger.level
+    logger.setLevel(logging.WARNING)
+    try:
+        first = httpx.Response(200, json={"response": "first answer"})
+        second = httpx.Response(
+            200, content=b"<html>upstream error</html>",
+            headers={"content-type": "text/html"})
+        handler_fn, req = _ollama_generate_app([first, second])
+
+        resp = _run(handler_fn(req))
+
+        warns = [r for r in captured if r.levelno == logging.WARNING
+                 and "Ollama generate retry JSON parse failure" in r.getMessage()]
+        assert len(warns) == 1, [r.getMessage() for r in captured]
+        assert warns[0].exc_info is not None
+        assert "status 200" in warns[0].getMessage()
+        assert json.loads(resp.body)["response"] == "first answer"
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+
+
+def test_ollama_generate_retry_valid_json_returns_retry_body_without_warning():
+    """A valid JSON retry body on /api/generate must be the response body and
+    must not produce the retry parse-failure WARNING."""
+    import json
+    import logging
+
+    import httpx
+
+    logger = logging.getLogger("tokenfold.adapters.ollama_native")
+    captured = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            captured.append(record)
+
+    handler = _Capture()
+    handler.setLevel(logging.WARNING)
+    logger.addHandler(handler)
+    old_level = logger.level
+    logger.setLevel(logging.WARNING)
+    try:
+        first = httpx.Response(200, json={"response": "first answer"})
+        second = httpx.Response(200, json={"response": "retry answer"})
+        handler_fn, req = _ollama_generate_app([first, second])
+
+        resp = _run(handler_fn(req))
+
+        assert json.loads(resp.body)["response"] == "retry answer"
+        assert not [r for r in captured
+                    if "Ollama generate retry JSON parse failure" in r.getMessage()]
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
