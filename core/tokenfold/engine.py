@@ -19,6 +19,7 @@ from .core.folding import AbstractiveFolder
 from .core.metrics import Metrics
 import logging
 from .core.session import Session
+from .paths import dictionaries_dir
 
 logger = logging.getLogger(__name__)
 
@@ -138,9 +139,26 @@ class Engine:
         # WRONG phrase entirely.
         return Decoder(self._encoder_for(scope).dict, session)
 
+    def _warn_if_unknown_context(self, session_id: str, scope: str | None) -> None:
+        # Logs identifiers only (session_id, scope), never the text being decoded.
+        if session_id and session_id != "cache" and not Session(session_id).path.exists():
+            logger.warning(
+                "decode: uninitialized session session_id=%s scope=%s; "
+                "decoding against empty session state",
+                session_id, scope,
+            )
+        if (scope and scope != self.cfg.scope and scope not in self._scoped_encoders
+                and not (dictionaries_dir() / f"{scope}.json").exists()):
+            logger.warning(
+                "decode: no encoder for scope=%s session_id=%s; no dictionary file, "
+                "decoding against an empty dictionary",
+                scope, session_id,
+            )
+
     def decode(self, text: str, session_id: str = "", scope: str | None = None) -> str:
         if self.cfg.route_mode == "agent":
             return text                      # Agent Mode: stay compact
+        self._warn_if_unknown_context(session_id, scope)
         try:
             return self.decoder_for(session_id, scope).decode(text)
         except Exception as e:

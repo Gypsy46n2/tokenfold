@@ -69,9 +69,9 @@ class EngineFailSoftTests(unittest.TestCase):
             result = eng.decode(text, session_id="sess-1")
 
         self.assertEqual(result, text)
-        self.assertEqual(len(cm.records), 1)
-        self.assertEqual(cm.records[0].levelname, "WARNING")
-        self.assertIn("RuntimeError", cm.output[0])
+        decode_warnings = [o for o in cm.output if "decode failed" in o]
+        self.assertEqual(len(decode_warnings), 1)
+        self.assertIn("RuntimeError", decode_warnings[0])
         # the input text itself must not be written to the log
         self.assertNotIn("K1 K2 some encoded body", cm.output[0])
 
