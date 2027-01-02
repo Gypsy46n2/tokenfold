@@ -1,5 +1,6 @@
 """Core safety + pipeline tests."""
 
+import ast
 import os
 import sys
 import tempfile
@@ -37,6 +38,15 @@ PROTECT_CASES = [
 def test_protected_roundtrip_exact():
     for t in PROTECT_CASES:
         assert protected.verify_roundtrip(t), t
+
+
+def test_encode_has_no_function_local_session_import():
+    src = (Path(__file__).resolve().parent.parent / "tokenfold" / "core" / "encoder.py").read_text()
+    fns = [n for n in ast.walk(ast.parse(src))
+           if isinstance(n, ast.FunctionDef) and n.name == "_encode"]
+    assert len(fns) == 1
+    bad = [n.lineno for n in ast.walk(fns[0]) if isinstance(n, ast.ImportFrom)]
+    assert not bad, bad
 
 
 def test_protected_lifts_path_and_const():
