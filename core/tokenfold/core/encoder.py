@@ -25,9 +25,9 @@ from dataclasses import dataclass, field
 
 from . import phrases, protected, verifier
 from .config import Config
-from .dictionary import Dictionary
+from .dictionary import Dictionary, find_codes
 from .folding import AbstractiveFolder, dedup_blob, fold_turn
-from .session import Session, session_id_for
+from .session import Session, content_hash, session_id_for
 from ..tokenizers.registry import profile_for
 
 logger = logging.getLogger(__name__)
@@ -220,7 +220,6 @@ class Encoder:
                 # tool results: keep the message (API pairing with tool_calls)
                 # but replace bulky old content with a reference
                 if len(text) > 200:
-                    from .session import content_hash as _ch
                     h, _seen = session.note_blob(text, "tool")
                     enc = f"[ref:{h} tool-result; expand on request]"
                     out.append({**m, "content": enc})
@@ -235,10 +234,9 @@ class Encoder:
                     report.encoded_tokens += orig_tok
                 continue
             if is_old and digest_mode:
-                from .session import content_hash as _ch
-                if _ch(text) in session.pending_expansions:
+                if content_hash(text) in session.pending_expansions:
                     # the model asked for this turn's content: ship it once
-                    session.pending_expansions.remove(_ch(text))
+                    session.pending_expansions.remove(content_hash(text))
                     out.append(m)
                     out_noalias.append(m)
                     report.encoded_tokens += orig_tok
@@ -318,7 +316,6 @@ class Encoder:
         # is paying it, so this is strictly better even where real prefix caching exists.
         inject_parts: list[str] = []
         if cfg.inject_bootstrap:
-            from .dictionary import find_codes
             est = self.dict.established_codes()
             scan_texts = [self._text(m) for m in out]
             if digest_alias:
@@ -359,7 +356,6 @@ class Encoder:
         # cache-aware effective overhead: a byte-identical injection block was
         # already in this session's previous request prefix -> provider prefix
         # caching makes its real cost a fraction of face value.
-        from .session import content_hash
         block_hash = content_hash(block) if block else ""
         eff_overhead = overhead
         # Bug (found live against real agent-manager traffic, 2026-08-21, on top of the
